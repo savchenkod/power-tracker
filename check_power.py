@@ -4,7 +4,8 @@
 Переменные окружения (задаются в GitHub Secrets):
   RELAY_SN            серийный номер реле, например 2644_xxxxxx
   TELEGRAM_BOT_TOKEN  токен бота от @BotFather
-  TELEGRAM_CHAT_ID    id чата, куда слать сообщения
+  TELEGRAM_CHAT_ID    id чатов через запятую, куда слать сообщения
+                      (первый — владелец: ему приходят заявки новых пользователей)
   RELAY_NAME          (необязательно) как называть объект в сообщениях
 """
 import json
@@ -35,8 +36,21 @@ def tg(method, **params):
     return http_json(f"https://api.telegram.org/bot{token}/{method}", data=data)
 
 
-def send_telegram(text):
-    tg("sendMessage", chat_id=os.environ["TELEGRAM_CHAT_ID"], text=text)
+def chat_ids():
+    return [c.strip() for c in os.environ["TELEGRAM_CHAT_ID"].split(",") if c.strip()]
+
+
+def send_telegram(text, chats=None):
+    """Шлёт всем чатам из списка (или указанным). Ошибка одного чата не мешает остальным."""
+    ok = 0
+    for chat in chats or chat_ids():
+        try:
+            tg("sendMessage", chat_id=chat, text=text)
+            ok += 1
+        except Exception as e:
+            print(f"Не удалось отправить в чат {chat}: {e}")
+    if not ok:
+        raise RuntimeError("сообщение не доставлено ни в один чат")
 
 
 def get_relay(sn):
@@ -102,17 +116,43 @@ def status_text(name, online, since, last_conn, now, volts=None):
 
 
 def pending_status_requests(state):
-    """Забирает новые сообщения боту; True, если из нашего чата пришёл /status."""
+    """Забирает новые сообщения боту; возвращает список чатов, приславших /status.
+
+    Если пишет кто-то не из списка, владельцу (первый chat id) один раз приходит
+    его chat id — чтобы его можно было добавить в секрет TELEGRAM_CHAT_ID.
+    """
     resp = tg("getUpdates", offset=state.get("tg_offset", 0), timeout=0)
-    asked = False
-    my_chat = str(os.environ["TELEGRAM_CHAT_ID"])
+    allowed = chat_ids()
+    askers = []
     for upd in resp.get("result", []):
         state["tg_offset"] = upd["update_id"] + 1
         msg = upd.get("message") or {}
+        chat = msg.get("chat") or {}
+        cid = str(chat.get("id", ""))
+        if not cid:
+            continue
         text = (msg.get("text") or "").strip().lower()
-        if str(msg.get("chat", {}).get("id")) == my_chat and text.startswith(("/status", "статус")):
-            asked = True
-    return asked
+        if cid in allowed:
+            if text.startswith(("/status", "статус")) and cid not in askers:
+                askers.append(cid)
+            continue
+        seen = state.setdefault("seen_unknown", [])
+        if cid in seen:
+            continue
+        seen.append(cid)
+        who = " ".join(filter(None, [chat.get("first_name"), chat.get("last_name")])) or chat.get("title") or "?"
+        if chat.get("username"):
+            who += f" (@{chat['username']})"
+        print(f"Новый пользователь: {who}, chat id {cid}")
+        send_telegram(f"👤 Боту написал {who}.\nЕго chat id: {cid}\n"
+                      f"Чтобы он получал уведомления, добавьте этот номер через запятую "
+                      f"в секрет TELEGRAM_CHAT_ID на GitHub.", [allowed[0]])
+        try:
+            tg("sendMessage", chat_id=cid,
+               text="Заявка отправлена владельцу. Уведомления начнут приходить, когда он вас добавит.")
+        except Exception as e:
+            print(f"Не удалось ответить новому пользователю: {e}")
+    return askers
 
 
 def main():
@@ -128,14 +168,14 @@ def main():
         asked = pending_status_requests(state)
     except Exception as e:
         print(f"Не удалось прочитать сообщения Telegram: {e}")
-        asked = False
+        asked = []
 
     try:
         relay = get_relay(sn)
     except Exception as e:  # сайт недоступен — не считаем это отключением света
         print(f"Не удалось получить данные: {e}")
         if asked:
-            send_telegram(f"⚠️ Сайт Buckler сейчас не отвечает, статус неизвестен.\n{e}")
+            send_telegram(f"⚠️ Сайт Buckler сейчас не отвечает, статус неизвестен.\n{e}", asked)
         relay = None
 
     if relay is not None:
@@ -186,7 +226,7 @@ def main():
                     state.pop("volts_after")
             if asked:
                 volts = (voltage_line(sn, relay, now) or "Напряжение: данных пока нет") if online else None
-                send_telegram(status_text(name, online, state.get("since"), last_conn, now, volts))
+                send_telegram(status_text(name, online, state.get("since"), last_conn, now, volts), asked)
 
     if json.dumps(state, sort_keys=True) != before:
         with open(STATE_FILE, "w", encoding="utf-8") as f:
