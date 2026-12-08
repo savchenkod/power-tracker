@@ -64,11 +64,13 @@ def voltage_line(sn, relay, now, after=None):
         return None
     vs = (relay.get("settings") or {}).get("voltage") or {}
     vmin, vmax = vs.get("min", 198), vs.get("max", 242)
-    parts = []
-    for i, v in enumerate(actual, 1):
-        mark = " ⚠️" if v < vmin or v > vmax else ""
-        parts.append(f"L{i}: {round(v)} В{mark}")
-    return "Напряжение: " + " · ".join(parts)
+
+    def fmt(v):
+        return f"{round(v)} В" + (" ⚠️" if v < vmin or v > vmax else "")
+
+    if isinstance(actual, (int, float)):  # однофазное реле
+        return "Напряжение: " + fmt(actual)
+    return "Напряжение: " + " · ".join(f"L{i}: {fmt(v)}" for i, v in enumerate(actual, 1))
 
 
 def fmt_time(iso):
