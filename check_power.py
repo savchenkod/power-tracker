@@ -7,6 +7,9 @@
   TELEGRAM_CHAT_ID    id чатов через запятую, куда слать сообщения
                       (первый — владелец: ему приходят заявки новых пользователей)
   RELAY_NAME          (необязательно) как называть объект в сообщениях
+  TELEGRAM_COMMANDS   (необязательно) "0" — не читать сообщения боту (/status, заявки).
+                      Нужно, когда один бот обслуживает несколько трекеров: команды
+                      должен читать только один из них.
 """
 import json
 import os
@@ -165,7 +168,7 @@ def main():
     now = datetime.now(timezone.utc)
 
     try:
-        asked = pending_status_requests(state)
+        asked = [] if os.environ.get("TELEGRAM_COMMANDS") == "0" else pending_status_requests(state)
     except Exception as e:
         print(f"Не удалось прочитать сообщения Telegram: {e}")
         asked = []
