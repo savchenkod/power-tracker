@@ -86,8 +86,8 @@ def voltage_line(sn, relay, now, after=None):
         return f"{round(v)} В" + (" ⚠️" if v < vmin or v > vmax else "")
 
     if isinstance(actual, (int, float)):  # однофазное реле
-        return "Напряжение: " + fmt(actual)
-    return "Напряжение: " + " · ".join(f"L{i}: {fmt(v)}" for i, v in enumerate(actual, 1))
+        return "Напруга: " + fmt(actual)
+    return "Напруга: " + " · ".join(f"L{i}: {fmt(v)}" for i, v in enumerate(actual, 1))
 
 
 def fmt_time(iso):
@@ -102,19 +102,19 @@ def fmt_duration(seconds):
     h, m = divmod(m, 60)
     d, h = divmod(h, 24)
     if d:
-        return f"{d} д {h} ч {m} мин"
-    return f"{h} ч {m} мин" if h else f"{m} мин"
+        return f"{d} д {h} год {m} хв"
+    return f"{h} год {m} хв" if h else f"{m} хв"
 
 
 def status_text(name, online, since, last_conn, now, volts=None):
-    head = f"💡 {name}: свет есть" if online else f"🔌 {name}: света нет (реле офлайн)"
+    head = f"💡 {name}: світло є" if online else f"🔌 {name}: світла немає (реле офлайн)"
     lines = [head]
     if volts:
         lines.append(volts)
     if since:
-        lines.append("В этом состоянии: " + fmt_duration((now - datetime.fromisoformat(since)).total_seconds()))
-    lines.append(f"Последняя связь реле: {fmt_time(last_conn)}")
-    lines.append(f"Проверено: {now.astimezone(TZ).strftime('%d.%m %H:%M')}")
+        lines.append("У цьому стані: " + fmt_duration((now - datetime.fromisoformat(since)).total_seconds()))
+    lines.append(f"Останній зв'язок реле: {fmt_time(last_conn)}")
+    lines.append(f"Перевірено: {now.astimezone(TZ).strftime('%d.%m %H:%M')}")
     return "\n".join(lines)
 
 
@@ -147,12 +147,12 @@ def pending_status_requests(state):
         if chat.get("username"):
             who += f" (@{chat['username']})"
         print(f"Новый пользователь: {who}, chat id {cid}")
-        send_telegram(f"👤 Боту написал {who}.\nЕго chat id: {cid}\n"
-                      f"Чтобы он получал уведомления, добавьте этот номер через запятую "
-                      f"в секрет TELEGRAM_CHAT_ID на GitHub.", [allowed[0]])
+        send_telegram(f"👤 Боту написав(-ла) {who}.\nChat id: {cid}\n"
+                      f"Щоб ця людина отримувала сповіщення, додайте цей номер через кому "
+                      f"у секрет TELEGRAM_CHAT_ID на GitHub.", [allowed[0]])
         try:
             tg("sendMessage", chat_id=cid,
-               text="Заявка отправлена владельцу. Уведомления начнут приходить, когда он вас добавит.")
+               text="Заявку надіслано власнику. Сповіщення почнуть надходити, щойно він вас додасть.")
         except Exception as e:
             print(f"Не удалось ответить новому пользователю: {e}")
     return askers
@@ -178,7 +178,7 @@ def main():
     except Exception as e:  # сайт недоступен — не считаем это отключением света
         print(f"Не удалось получить данные: {e}")
         if asked:
-            send_telegram(f"⚠️ Сайт Buckler сейчас не отвечает, статус неизвестен.\n{e}", asked)
+            send_telegram(f"⚠️ Сайт Buckler зараз не відповідає, стан невідомий.\n{e}", asked)
         relay = None
 
     if relay is not None:
@@ -189,33 +189,33 @@ def main():
         if last_conn:
             age = (now - datetime.fromisoformat(last_conn.replace("Z", "+00:00"))).total_seconds()
         online = bool(relay.get("lastOnlineStatus")) and age is not None and age < STALE_SECONDS
-        name = os.environ.get("RELAY_NAME") or "Дом"
+        name = os.environ.get("RELAY_NAME") or "Дім"
         print(f"online={online} lastConnection={last_conn} age={age} prev={state.get('online')} asked={asked}")
 
         if state.get("online") != online:
             state.pop("volts_after", None)
             if "online" not in state:
-                text = f"🔎 Трекер запущен. {name}: " + ("свет есть ✅" if online else "реле офлайн ❌")
+                text = f"🔎 Трекер запущено. {name}: " + ("світло є ✅" if online else "реле офлайн ❌")
                 if online:
-                    text += "\n" + (voltage_line(sn, relay, now) or "Напряжение: данных пока нет")
+                    text += "\n" + (voltage_line(sn, relay, now) or "Напруга: даних поки немає")
             else:
                 since = state.get("since")
                 dur = ""
                 if since:
                     secs = (now - datetime.fromisoformat(since)).total_seconds()
-                    dur = (" (света не было " if online else " (свет был ") + fmt_duration(secs) + ")"
+                    dur = (" (світла не було " if online else " (світло було ") + fmt_duration(secs) + ")"
                 if online:
-                    text = f"💡 Свет появился — {name}{dur}"
+                    text = f"💡 Світло з'явилося — {name}{dur}"
                     # since здесь — момент последней связи перед отключением
                     volts = voltage_line(sn, relay, now, after=since)
                     if volts:
                         text += "\n" + volts
                     else:
-                        text += "\nНапряжение по фазам пришлю следующим сообщением"
+                        text += "\nНапругу по фазах надішлю наступним повідомленням"
                         state["volts_after"] = since or now.isoformat()
                 else:
-                    text = (f"🔌 Света нет — {name}: реле офлайн{dur}\n"
-                            f"Последняя связь: {fmt_time(last_conn)}")
+                    text = (f"🔌 Світла немає — {name}: реле офлайн{dur}\n"
+                            f"Останній зв'язок: {fmt_time(last_conn)}")
             send_telegram(text)
             state["online"] = online
             # для отключения точнее брать момент последней связи реле
@@ -225,10 +225,10 @@ def main():
             if online and state.get("volts_after"):
                 volts = voltage_line(sn, relay, now, after=state["volts_after"])
                 if volts:
-                    send_telegram(f"⚡ {name}, после включения света:\n{volts}")
+                    send_telegram(f"⚡ {name}, після увімкнення світла:\n{volts}")
                     state.pop("volts_after")
             if asked:
-                volts = (voltage_line(sn, relay, now) or "Напряжение: данных пока нет") if online else None
+                volts = (voltage_line(sn, relay, now) or "Напруга: даних поки немає") if online else None
                 send_telegram(status_text(name, online, state.get("since"), last_conn, now, volts), asked)
 
     if json.dumps(state, sort_keys=True) != before:
